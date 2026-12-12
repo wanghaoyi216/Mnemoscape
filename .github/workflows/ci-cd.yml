@@ -37,7 +37,7 @@ jobs:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
-      services: ${{ steps.filter.outputs.services }}
+      services: ${{ steps.filter.outputs.changes }}
     steps:
       - uses: actions/checkout@v4
 
@@ -45,46 +45,10 @@ jobs:
         id: filter
         with:
           filters: |
-            api-gateway:
-              - 'backend/api-gateway/**'
-              - 'backend/common/**'
-              - 'backend/pom.xml'
-            auth-service:
-              - 'backend/auth-service/**'
-              - 'backend/common/**'
-              - 'backend/pom.xml'
-            memory-service:
-              - 'backend/memory-service/**'
-              - 'backend/common/**'
-              - 'backend/pom.xml'
-            ai-service:
-              - 'backend/ai-service/**'
-              - 'backend/common/**'
-              - 'backend/pom.xml'
-            resonance-service:
-              - 'backend/resonance-service/**'
-              - 'backend/common/**'
-              - 'backend/pom.xml'
-            asset-service:
-              - 'backend/asset-service/**'
-              - 'backend/common/**'
-              - 'backend/pom.xml'
-            frontend:
+            changes:
+              - 'backend/**'
               - 'frontend/**'
-
-      - name: Build service list
-        id: services
-        run: |
-          SERVICES=""
-          [ "${{ steps.filter.outputs.api-gateway }}" == "true" ] && SERVICES="$SERVICES api-gateway"
-          [ "${{ steps.filter.outputs.auth-service }}" == "true" ] && SERVICES="$SERVICES auth-service"
-          [ "${{ steps.filter.outputs.memory-service }}" == "true" ] && SERVICES="$SERVICES memory-service"
-          [ "${{ steps.filter.outputs.ai-service }}" == "true" ] && SERVICES="$SERVICES ai-service"
-          [ "${{ steps.filter.outputs.resonance-service }}" == "true" ] && SERVICES="$SERVICES resonance-service"
-          [ "${{ steps.filter.outputs.asset-service }}" == "true" ] && SERVICES="$SERVICES asset-service"
-          [ "${{ steps.filter.outputs.frontend }}" == "true" ] && SERVICES="$SERVICES frontend"
-          echo "services=$SERVICES" >> $GITHUB_OUTPUT
-          echo "Changed services:$SERVICES"
+              - '.github/workflows/ci-cd.yml'
 
   # ============================================================
   #  后端微服务构建
@@ -96,12 +60,10 @@ jobs:
     permissions:
       contents: read
       packages: write
-    if: contains(needs.detect-changes.outputs.services, matrix.service)
 
     strategy:
       fail-fast: false
       matrix:
-        service: [api-gateway, auth-service, memory-service, ai-service, resonance-service, asset-service]
         include:
           - service: api-gateway
             port: 8080
@@ -166,7 +128,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    if: contains(needs.detect-changes.outputs.services, 'frontend')
 
     steps:
       - name: Checkout
@@ -226,7 +187,7 @@ jobs:
   summary:
     name: Build Summary
     runs-on: ubuntu-latest
-    needs: [detect-changes, backend, frontend]
+    needs: [backend, frontend]
     if: always()
 
     steps:
@@ -234,11 +195,13 @@ jobs:
         run: |
           echo "## Mnemoscape Build Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Changed services:** ${{ needs.detect-changes.outputs.services }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Images" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
-          for svc in ${{ needs.detect-changes.outputs.services }}; do
-            echo "ghcr.io/${{ github.repository_owner }}/mnemoscape/$svc" >> $GITHUB_STEP_SUMMARY
-          done
+          echo "ghcr.io/${{ github.repository_owner }}/mnemoscape/api-gateway" >> $GITHUB_STEP_SUMMARY
+          echo "ghcr.io/${{ github.repository_owner }}/mnemoscape/auth-service" >> $GITHUB_STEP_SUMMARY
+          echo "ghcr.io/${{ github.repository_owner }}/mnemoscape/memory-service" >> $GITHUB_STEP_SUMMARY
+          echo "ghcr.io/${{ github.repository_owner }}/mnemoscape/ai-service" >> $GITHUB_STEP_SUMMARY
+          echo "ghcr.io/${{ github.repository_owner }}/mnemoscape/resonance-service" >> $GITHUB_STEP_SUMMARY
+          echo "ghcr.io/${{ github.repository_owner }}/mnemoscape/asset-service" >> $GITHUB_STEP_SUMMARY
+          echo "ghcr.io/${{ github.repository_owner }}/mnemoscape/frontend" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
