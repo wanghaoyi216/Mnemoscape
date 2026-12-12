@@ -168,27 +168,27 @@ public class MetricsConfig {
                 if (poolName == null || poolName.isEmpty()) poolName = "HikariPool";
                 Tags tags = Tags.of("pool", poolName);
 
-                Gauge.builder("hikaricp.connections.active", poolMx, m -> (Number) invokeNoArg(m, "getActiveConnections"))
+                Gauge.builder("hikaricp.connections.active", poolMx, m -> readGaugeValue(m, "getActiveConnections"))
                         .description("HikariCP active connections")
                         .tags(tags)
                         .register(registry);
-                Gauge.builder("hikaricp.connections.idle", poolMx, m -> (Number) invokeNoArg(m, "getIdleConnections"))
+                Gauge.builder("hikaricp.connections.idle", poolMx, m -> readGaugeValue(m, "getIdleConnections"))
                         .description("HikariCP idle connections")
                         .tags(tags)
                         .register(registry);
-                Gauge.builder("hikaricp.connections.pending", poolMx, m -> (Number) invokeNoArg(m, "getThreadsAwaitingConnection"))
+                Gauge.builder("hikaricp.connections.pending", poolMx, m -> readGaugeValue(m, "getThreadsAwaitingConnection"))
                         .description("HikariCP threads awaiting connection")
                         .tags(tags)
                         .register(registry);
-                Gauge.builder("hikaricp.connections", poolMx, m -> (Number) invokeNoArg(m, "getTotalConnections"))
+                Gauge.builder("hikaricp.connections", poolMx, m -> readGaugeValue(m, "getTotalConnections"))
                         .description("HikariCP total connections")
                         .tags(tags)
                         .register(registry);
-                Gauge.builder("hikaricp.connections.max", ds, d -> (Number) invokeNoArg(d, "getMaximumPoolSize"))
+                Gauge.builder("hikaricp.connections.max", ds, d -> readGaugeValue(d, "getMaximumPoolSize"))
                         .description("HikariCP maximum pool size")
                         .tags(tags)
                         .register(registry);
-                Gauge.builder("hikaricp.connections.min", ds, d -> (Number) invokeNoArg(d, "getMinimumIdle"))
+                Gauge.builder("hikaricp.connections.min", ds, d -> readGaugeValue(d, "getMinimumIdle"))
                         .description("HikariCP minimum idle")
                         .tags(tags)
                         .register(registry);
@@ -199,6 +199,10 @@ public class MetricsConfig {
                 // application start-up.
                 log.warn("[MetricsConfig] HikariCP metrics registration failed: {}", e.toString());
             }
+        }
+
+        private static double readGaugeValue(Object target, String methodName) {
+            return ((Number) invokeNoArg(target, methodName)).doubleValue();
         }
 
         private static Object invokeNoArg(Object target, String methodName) {

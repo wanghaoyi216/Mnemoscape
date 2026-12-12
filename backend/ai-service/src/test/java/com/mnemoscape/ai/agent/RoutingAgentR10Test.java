@@ -108,9 +108,9 @@ class RoutingAgentR10Test {
         for (int i = 0; i < 3000; i++) big.append('中');
         String factual = big + " 朋友 咖啡 大理";
         String emotional = big + " 我感到很孤独";
-        String short = "短文本";
+        String shortText = "短文本";
 
-        ContextCompressor forShort = advisor.pickStrategy(short);
+        ContextCompressor forShort = advisor.pickStrategy(shortText);
         ContextCompressor forEmotional = advisor.pickStrategy(emotional);
         ContextCompressor forFactual = advisor.pickStrategy(factual);
         assertNotNull(forShort);

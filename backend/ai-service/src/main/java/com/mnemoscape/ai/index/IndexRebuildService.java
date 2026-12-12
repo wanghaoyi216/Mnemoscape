@@ -135,7 +135,7 @@ public class IndexRebuildService {
                     collection, record.getVersion(), dirtyCount, paramsJson);
 
             // 3) 真正执行
-            ExecutorResult result = executor().rebuild(collection, indexConfig);
+            IndexExecutor.ExecutorResult result = executor().rebuild(collection, indexConfig);
 
             // 4) 推终态
             if (result.success) {

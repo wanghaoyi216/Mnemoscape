@@ -3,10 +3,22 @@ package com.mnemoscape.ai.compression;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.advisor.api.AdvisedRequest;
+import org.springframework.ai.chat.client.advisor.api.AdvisedResponse;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import reactor.core.publisher.Flux;
+
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 /**
  * R10 — ContextWindowAdvisor 单元测试。
@@ -94,19 +106,54 @@ class ContextWindowAdvisorTest {
     }
 
     @Test
-    @DisplayName("6) Advisor: 压缩比统计 — 1k 汉字的 sliding 输出 token 估算下降")
+    void advisorCallPassesShortRequestThrough() {
+        AdvisedRequest request = AdvisedRequest.builder()
+                .withChatModel(mock(ChatModel.class))
+                .withUserText("短的问候")
+                .build();
+        AdvisedResponse response = mock(AdvisedResponse.class);
+
+        assertSame(response, advisor.aroundCall(request, next -> {
+            assertSame(request, next);
+            return response;
+        }));
+    }
+
+    @Test
+    void advisorStreamForwardsCompressedContextAndAllResponses() {
+        String text = "中".repeat(400);
+        AdvisedRequest request = AdvisedRequest.builder()
+                .withChatModel(mock(ChatModel.class))
+                .withMessages(List.of(new SystemMessage("保留系统提示"), new UserMessage(text)))
+                .withAdviseContext(Map.of("existing", "value"))
+                .withToolContext(Map.of("tool", "value"))
+                .build();
+        AdvisedResponse first = mock(AdvisedResponse.class);
+        AdvisedResponse second = mock(AdvisedResponse.class);
+
+        List<AdvisedResponse> responses = advisor.aroundStream(request, next -> {
+            assertEquals(Boolean.TRUE, next.adviseContext().get("r10.compressed.applied"));
+            assertTrue(next.adviseContext().get("r10.compressed.user").toString().contains("保留系统提示"));
+            assertEquals("value", next.adviseContext().get("existing"));
+            assertEquals(request.messages(), next.messages());
+            assertEquals(request.toolContext(), next.toolContext());
+            return Flux.just(first, second);
+        }).collectList().block();
+
+        assertEquals(List.of(first, second), responses);
+        assertFalse(request.adviseContext().containsKey("r10.compressed.applied"));
+    }
+
+    @Test
+    @DisplayName("6) Advisor: 超过滑动窗口的历史轮次被截断")
     void compressionRatioObservable() {
-        StringBuilder big = new StringBuilder();
-        for (int i = 0; i < 20; i++) {
-            for (int j = 0; j < 100; j++) big.append('中');
-            big.append("\n");
-        }
-        String text = big.toString();
+        String text = ("User: " + "中".repeat(40) + "\n").repeat(20);
         int before = advisor.estimateTokens(text);
-        String compressed = advisor.compressWith(text, advisor.pickStrategy(text));
+        ContextCompressor strategy = advisor.pickStrategy(text);
+        assertSame(sliding, strategy);
+        String compressed = advisor.compressWith(text, strategy);
         int after = advisor.estimateTokens(compressed);
-        // 滑动窗口 + 伪 turn 切分后 token 应 <= 原值
-        assertTrue(after <= before + 5,
-                "压缩后 token 应不增加，实际 before=" + before + " after=" + after);
+        assertTrue(after < before,
+                "截断旧轮次后 token 应减少，实际 before=" + before + " after=" + after);
     }
 }

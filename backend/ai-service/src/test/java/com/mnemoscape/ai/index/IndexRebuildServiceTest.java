@@ -74,9 +74,7 @@ class IndexRebuildServiceTest {
     @Test
     @DisplayName("rebuildNow 能正常落 PENDING→RUNNING→SUCCESS")
     void rebuild_lifecycle_success() throws Exception {
-        CompletableFuture<Long> f = CompletableFuture.supplyAsync(() -> {
-            try { return rebuildService.scheduledRebuild(); } catch (Exception e) { throw new RuntimeException(e); }
-        });
+        CompletableFuture<Long> f = CompletableFuture.supplyAsync(() -> rebuildService.rebuildNow(-1));
         Long id = f.get(5, TimeUnit.SECONDS);
         assertNotNull(id, "rebuild must return a record id");
 
@@ -93,9 +91,7 @@ class IndexRebuildServiceTest {
         fakeExecutor.alwaysSuccess.set(false);
         fakeExecutor.failureReason.set("milvus timeout (simulated)");
 
-        CompletableFuture<Long> f = CompletableFuture.supplyAsync(() -> {
-            try { return rebuildService.scheduledRebuild(); } catch (Exception e) { throw new RuntimeException(e); }
-        });
+        CompletableFuture<Long> f = CompletableFuture.supplyAsync(() -> rebuildService.rebuildNow(-1));
         Long id = f.get(5, TimeUnit.SECONDS);
         assertNotNull(id);
 
@@ -111,9 +107,7 @@ class IndexRebuildServiceTest {
     void rebuild_is_mutually_exclusive() throws Exception {
         fakeExecutor.simulatedRebuildMillis.set(800L);
         // 第一个 rebuild 异步启动
-        CompletableFuture<Long> first = CompletableFuture.supplyAsync(() -> {
-            try { return rebuildService.scheduledRebuild(); } catch (Exception e) { throw new RuntimeException(e); }
-        });
+        CompletableFuture<Long> first = CompletableFuture.supplyAsync(() -> rebuildService.rebuildNow(-1));
         // 等 RUNNING
         awaitRunning(rebuildService, 2000L);
         assertTrue(rebuildService.isRunning(), "first rebuild must be RUNNING");
@@ -135,9 +129,7 @@ class IndexRebuildServiceTest {
         for (int i = 0; i < 3; i++) {
             fakeExecutor.simulatedRebuildMillis.set(0L);
             int finalI = i;
-            CompletableFuture<Long> f = CompletableFuture.supplyAsync(() -> {
-                try { return rebuildService.scheduledRebuild(); } catch (Exception e) { throw new RuntimeException(e); }
-            });
+            CompletableFuture<Long> f = CompletableFuture.supplyAsync(() -> rebuildService.rebuildNow(-1));
             f.get(5, TimeUnit.SECONDS);
         }
         List<IndexVersion> all = versionRepo.findAllByCollection("mnemoscape_memories");
@@ -203,9 +195,7 @@ class IndexRebuildServiceTest {
 
             // ---- 2) 启动 rebuild（异步）----
             Thread.sleep(50); // 让读线程先就位
-            CompletableFuture<Long> rebuildFuture = CompletableFuture.supplyAsync(() -> {
-                try { return rebuildService.scheduledRebuild(); } catch (Exception e) { throw new RuntimeException(e); }
-            });
+            CompletableFuture<Long> rebuildFuture = CompletableFuture.supplyAsync(() -> rebuildService.rebuildNow(-1));
 
             // 等 rebuild 真正进入 RUNNING
             long t0 = System.currentTimeMillis();
@@ -254,17 +244,13 @@ class IndexRebuildServiceTest {
     void failed_rebuild_does_not_lock_subsequent_runs() throws Exception {
         fakeExecutor.simulatedRebuildMillis.set(50L);
         fakeExecutor.alwaysSuccess.set(false);
-        CompletableFuture<Long> f1 = CompletableFuture.supplyAsync(() -> {
-            try { return rebuildService.scheduledRebuild(); } catch (Exception e) { throw new RuntimeException(e); }
-        });
+        CompletableFuture<Long> f1 = CompletableFuture.supplyAsync(() -> rebuildService.rebuildNow(-1));
         Long id1 = f1.get(5, TimeUnit.SECONDS);
         assertEquals(IndexVersion.Status.FAILED, versionRepo.findById(id1).orElseThrow().getStatus());
 
         // 立刻第二次
         fakeExecutor.alwaysSuccess.set(true);
-        CompletableFuture<Long> f2 = CompletableFuture.supplyAsync(() -> {
-            try { return rebuildService.scheduledRebuild(); } catch (Exception e) { throw new RuntimeException(e); }
-        });
+        CompletableFuture<Long> f2 = CompletableFuture.supplyAsync(() -> rebuildService.rebuildNow(-1));
         Long id2 = f2.get(5, TimeUnit.SECONDS);
         assertNotNull(id2);
         assertEquals(IndexVersion.Status.SUCCESS, versionRepo.findById(id2).orElseThrow().getStatus());

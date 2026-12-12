@@ -32,8 +32,8 @@
 #    （artifact 名默认取 SERVICE_MODULE 同名，特殊路径可通过 ARTIFACT_ID 覆盖）
 # ============================================================
 
-# ---------- 1. Builder ----------
-FROM maven:3.9-eclipse-temurin-17 AS builder
+# ---------- 1. Maven dependencies ----------
+FROM maven:3.9-eclipse-temurin-17 AS maven-dependencies
 LABEL stage=builder
 
 ENV MAVEN_OPTS="-Xmx2g -Xms512m -XX:+UseG1GC" \
@@ -52,12 +52,11 @@ COPY ai-service/pom.xml       ai-service/
 COPY resonance-service/pom.xml resonance-service/
 COPY asset-service/pom.xml    asset-service/
 
-# 预下载依赖；构建机网络抖动时 || true 保证不会因为单次失败重头再来
-RUN mvn -B -ntp -q -T 1C -DskipTests \
-        -pl "${SERVICE_MODULE}" -am \
-        -DincludeScope=test \
-        -Dmaven.javadoc.skip=true \
-        dependency:go-offline || true
+# 下载全项目依赖，把 Maven 本地仓库保存在可以跨任务复用的镜像构建层。
+RUN mvn -B -ntp dependency:go-offline
+
+# ---------- 2. Builder ----------
+FROM maven-dependencies AS builder
 
 # ---- Layer 2: 全部源码（任一模块改动都会使本层失效，但上面依赖层仍命中）----
 COPY common/           common/
@@ -82,7 +81,7 @@ RUN echo "==> Building module: ${SERVICE_MODULE}" \
     && cp "${JAR}" /tmp/app.jar \
     && ls -lh /tmp/app.jar
 
-# ---------- 2. Runtime ----------
+# ---------- 3. Runtime ----------
 FROM eclipse-temurin:17-jre-alpine AS runtime
 
 # OCI 标准元数据 —— 镜像仓库、CI 扫描、依赖审计都会读这些
