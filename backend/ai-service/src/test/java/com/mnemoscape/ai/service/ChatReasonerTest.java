@@ -64,7 +64,8 @@ class ChatReasonerTest {
 
         intentAgent = mock(IntentRecognitionAgent.class);
         mockChainAgent = mock(ChainWorkflowAgent.class);
-        routingAgent = new RoutingAgent(props, intentAgent, null, mockChainAgent, "nvapi-valid-test-key-12345", "https://integrate.api.nvidia.com");
+        routingAgent = new RoutingAgent(props, intentAgent, null, mockChainAgent, null,
+                "nvapi-valid-test-key-12345", "https://integrate.api.nvidia.com");
 
         reasoner = new ChatReasoner(
                 builder,

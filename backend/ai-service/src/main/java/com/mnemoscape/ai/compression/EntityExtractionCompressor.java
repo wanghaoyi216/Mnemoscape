@@ -57,7 +57,7 @@ public class EntityExtractionCompressor implements ContextCompressor {
         for (Turn t : turns) {
             if (t.content() == null || t.content().isBlank()) continue;
             EntityExtractResponse er = entityExtractor.extract(
-                    new EntityExtractRequest(t.content(), null));
+                    EntityExtractRequest.builder().description(t.content()).build());
             if (er.getPeople()    != null) people.addAll(er.getPeople());
             if (er.getObjects()   != null) objects.addAll(er.getObjects());
             if (er.getEmotionTags()!= null) emotions.addAll(er.getEmotionTags());
