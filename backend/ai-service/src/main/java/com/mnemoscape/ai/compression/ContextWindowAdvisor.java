@@ -3,21 +3,24 @@ package com.mnemoscape.ai.compression;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.client.ChatClientRequest;
-import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.api.AdvisedRequest;
+import org.springframework.ai.chat.client.advisor.api.AdvisedResponse;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
-import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
-import org.springframework.ai.chat.client.advisor.api.StreamAdvisorChain;
+import org.springframework.ai.chat.client.advisor.api.CallAroundAdvisor;
+import org.springframework.ai.chat.client.advisor.api.CallAroundAdvisorChain;
+import org.springframework.ai.chat.client.advisor.api.StreamAroundAdvisor;
+import org.springframework.ai.chat.client.advisor.api.StreamAroundAdvisorChain;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * R10 — 上下文窗口 Advisor (ContextWindowAdvisor)。
@@ -37,7 +40,7 @@ import java.util.Map;
  * 偏事实/问答/RAG → 用实体抽取。
  */
 @Component
-public class ContextWindowAdvisor implements Advisor, Ordered {
+public class ContextWindowAdvisor implements CallAroundAdvisor, StreamAroundAdvisor {
 
     private static final Logger log = LoggerFactory.getLogger(ContextWindowAdvisor.class);
 
@@ -78,15 +81,13 @@ public class ContextWindowAdvisor implements Advisor, Ordered {
     public int getOrder() { return Ordered.HIGHEST_PRECEDENCE + 100; }
 
     @Override
-    public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
-        ChatClientRequest compressed = compressIfNeeded(request);
-        return chain.nextCall(compressed);
+    public AdvisedResponse aroundCall(AdvisedRequest request, CallAroundAdvisorChain chain) {
+        return chain.nextAroundCall(compressIfNeeded(request));
     }
 
     @Override
-    public Flux<ChatClientResponse> adviseStream(ChatClientRequest request, StreamAdvisorChain chain) {
-        ChatClientRequest compressed = compressIfNeeded(request);
-        return chain.nextStream(compressed);
+    public Flux<AdvisedResponse> aroundStream(AdvisedRequest request, StreamAroundAdvisorChain chain) {
+        return chain.nextAroundStream(compressIfNeeded(request));
     }
 
     // ---------- 核心逻辑 ----------
@@ -97,7 +98,7 @@ public class ContextWindowAdvisor implements Advisor, Ordered {
      * 切一刀作为"模拟 turn"。这与 Mnemoscape 现行的 ChatReasoner.prompt 构造
      * 方式一致（见 {@code ChatReasoner.buildPrompt()}）。
      */
-    public ChatClientRequest compressIfNeeded(ChatClientRequest request) {
+    public AdvisedRequest compressIfNeeded(AdvisedRequest request) {
         String original = extractUserPrompt(request);
         int tokens = sliding.estimateTokens(original);
         if (tokens < softLimitTokens) {
@@ -107,14 +108,19 @@ public class ContextWindowAdvisor implements Advisor, Ordered {
 
         List<ContextCompressor.Turn> turns = pseudoTurns(original);
         ContextCompressor chosen = chooseStrategy(original, tokens);
-        String systemPrompt = extractSystemPrompt(request);
+        String systemPrompt = extractPromptText(request.systemText(), request.messages(), MessageType.SYSTEM);
         String compressed = chosen.compress(systemPrompt, turns);
         int after = sliding.estimateTokens(compressed);
 
         log.info("[R10] compress: {} -> {} tokens (saved {}, strategy={})",
                 tokens, after, tokens - after, chosen.name());
 
-        return rewriteRequest(request, compressed);
+        // 把压缩结果放到 Advisor 上下文中，保留原请求的消息和模型选项。
+        return request.updateContext(context -> {
+            context.put("r10.compressed.user", compressed);
+            context.put("r10.compressed.applied", Boolean.TRUE);
+            return context;
+        });
     }
 
     private ContextCompressor chooseStrategy(String text, int tokens) {
@@ -162,44 +168,23 @@ public class ContextWindowAdvisor implements Advisor, Ordered {
         return turns;
     }
 
-    // ---------- request mutation ----------
-
-    /** 把压缩后的 prompt 重新塞回 ChatClientRequest。Spring AI 1.0+ 推荐做法是 mutate() */
-    @SuppressWarnings("unchecked")
-    private ChatClientRequest rewriteRequest(ChatClientRequest original, String newPrompt) {
-        try {
-            // 用 context 存储压缩后的 user text，由下游 prompt post-processor 读取
-            // （不依赖 spring-ai 1.0+ 的 prompt mutate API，兼容 0.8/1.0 双版本）
-            Map<String, Object> ctx = new HashMap<>(original.context());
-            ctx.put("r10.compressed.user", newPrompt);
-            ctx.put("r10.compressed.applied", Boolean.TRUE);
-            return original.mutate().context(ctx).build();
-        } catch (Throwable t) {
-            // 极端情况：mutate 不可用 → 原样返回，至少保证可用性
-            log.warn("[R10] failed to mutate request, returning original: {}", t.toString());
-            return original;
-        }
-    }
-
-    private String extractUserPrompt(ChatClientRequest req) {
-        Object cached = req.context().get("r10.compressed.user");
+    private String extractUserPrompt(AdvisedRequest request) {
+        Object cached = request.adviseContext().get("r10.compressed.user");
         if (cached instanceof String s && !s.isEmpty()) return s;
-        // 退化路径：从 request.prompt().getUserMessage().getText() 读
-        try {
-            return req.prompt().getUserMessage() == null
-                    ? "" : req.prompt().getUserMessage().getText();
-        } catch (Throwable t) {
-            return "";
-        }
+        return extractPromptText(request.userText(), request.messages(), MessageType.USER);
     }
 
-    private String extractSystemPrompt(ChatClientRequest req) {
-        try {
-            return req.prompt().getSystemMessage() == null
-                    ? "" : req.prompt().getSystemMessage().getText();
-        } catch (Throwable t) {
-            return "";
+    private String extractPromptText(String text, List<Message> messages, MessageType type) {
+        if (StringUtils.hasText(text)) {
+            return text;
         }
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            Message message = messages.get(i);
+            if (message.getMessageType() == type && StringUtils.hasText(message.getContent())) {
+                return message.getContent();
+            }
+        }
+        return "";
     }
 
     // ---------- for tests ----------
@@ -237,7 +222,7 @@ public class ContextWindowAdvisor implements Advisor, Ordered {
     public int getHardLimitTokens() { return hardLimitTokens; }
 
     /** Stream 包装：保留原有 reactive 语义；空操作是默认值 */
-    public Mono<ChatClientResponse> adviseStreamMono(ChatClientRequest request, StreamAdvisorChain chain) {
-        return Mono.from(adviseStream(request, chain));
+    public Mono<AdvisedResponse> adviseStreamMono(AdvisedRequest request, StreamAroundAdvisorChain chain) {
+        return Mono.from(aroundStream(request, chain));
     }
 }
