@@ -71,13 +71,15 @@ COPY asset-service/    asset-service/
 # 编译目标模块
 ARG SERVICE_MODULE
 ARG ARTIFACT_ID
-RUN SERVICE_MODULE="${SERVICE_MODULE}" \
-    ARTIFACT_ID="${ARTIFACT_ID:-${SERVICE_MODULE##*/}}" \
-    && echo "==> Building module: ${SERVICE_MODULE} (artifact=${ARTIFACT_ID})" \
+RUN echo "==> Building module: ${SERVICE_MODULE}" \
     && mvn ${MAVEN_CLI_ARGS} \
         -pl "${SERVICE_MODULE}" -am \
         clean package \
-    && cp "${SERVICE_MODULE}/target/${ARTIFACT_ID}-*.jar" /tmp/app.jar \
+    && echo "==> Target contents:" \
+    && ls -la "${SERVICE_MODULE}/target/" \
+    && JAR=$(find "${SERVICE_MODULE}/target" -maxdepth 1 -name "*.jar" ! -name "*.original" | head -1) \
+    && echo "==> Found JAR: ${JAR}" \
+    && cp "${JAR}" /tmp/app.jar \
     && ls -lh /tmp/app.jar
 
 # ---------- 2. Runtime ----------
